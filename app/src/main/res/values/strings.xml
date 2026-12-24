@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">芯脉监控</string>
+    <string name="channel_name">实时监控悬浮窗</string>
+    <string name="channel_desc">在任意页面显示 CPU、内存与温度悬浮窗</string>
+    <string name="notification_title">芯脉监控正在运行</string>
+    <string name="notification_text">悬浮窗实时显示 CPU 速度、内存与温度</string>
+    <string name="notification_stop">关闭悬浮窗</string>
+</resources>

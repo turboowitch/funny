@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#060A11</color>
+    <color name="ic_launcher_bg">#060A11</color>
+    <color name="card">#0E1622</color>
+    <color name="card_soft">#0A121C</color>
+    <color name="card_stroke">#1B2838</color>
+    <color name="divider">#192636</color>
+
+    <color name="text_primary">#F2F6FB</color>
+    <color name="text_secondary">#8C9BAE</color>
+    <color name="text_tertiary">#5E6D80</color>
+
+    <color name="accent">#35E3B0</color>
+    <color name="accent_cyan">#3BC8FF</color>
+    <color name="blue">#5B9DFF</color>
+    <color name="orange">#FFB454</color>
+    <color name="purple">#A78BFA</color>
+
+    <color name="accent_soft">#1F35E3B0</color>
+    <color name="blue_soft">#1F5B9DFF</color>
+    <color name="orange_soft">#1FFFB454</color>
+    <color name="purple_soft">#1FA78BFA</color>
+
+    <color name="overlay_btn_bg_off">#131D2B</color>
+    <color name="overlay_btn_bg_on">#35E3B0</color>
+    <color name="overlay_btn_stroke_off">#27394D</color>
+    <color name="overlay_btn_stroke_on">#35E3B0</color>
+    <color name="overlay_btn_text_off">#EAF2FA</color>
+    <color name="overlay_btn_text_on">#04120E</color>
+</resources>
