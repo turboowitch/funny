@@ -32,6 +32,10 @@ public final class MonitorEngine {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
     private final ArrayDeque<Float> history = new ArrayDeque<>(HISTORY_SIZE);
+    private final ArrayDeque<Float> netHistory = new ArrayDeque<>(HISTORY_SIZE);
+    private final ArrayDeque<Float> ioHistory = new ArrayDeque<>(HISTORY_SIZE);
+    private final ArrayDeque<Float> powerHistory = new ArrayDeque<>(HISTORY_SIZE);
+    private final ArrayDeque<Float> storageHistory = new ArrayDeque<>(HISTORY_SIZE);
 
     private HandlerThread thread;
     private Handler worker;
@@ -118,6 +122,10 @@ public final class MonitorEngine {
         lastSnapshot = null;
         lastDeliveryAt = 0L;
         history.clear();
+        netHistory.clear();
+        ioHistory.clear();
+        powerHistory.clear();
+        storageHistory.clear();
     }
 
     private void sampleOnWorker() {
@@ -142,8 +150,26 @@ public final class MonitorEngine {
                     lastSnapshot = snapshot;
                     lastDeliveryAt = SystemClock.elapsedRealtime();
                     history.addLast(snapshot.cpuUsage);
-                    while (history.size() > HISTORY_SIZE) history.removeFirst();
+                    trim(history);
+                    float netKbps = snapshot.netAvailable
+                            ? (snapshot.netRxBps + snapshot.netTxBps) / 1024f : 0f;
+                    netHistory.addLast(netKbps);
+                    trim(netHistory);
+                    float ioMbps = snapshot.storageIoAvailable
+                            ? (snapshot.storageReadBps + snapshot.storageWriteBps) / 1048576f : 0f;
+                    ioHistory.addLast(ioMbps);
+                    trim(ioHistory);
+                    powerHistory.addLast(snapshot.hasBatteryPower() ? snapshot.batteryPowerW : 0f);
+                    trim(powerHistory);
+                    storageHistory.addLast(snapshot.storageTotal > 0L
+                            ? snapshot.storageUsedPercent : 0f);
+                    trim(storageHistory);
+                    snapshot.netHistory = copyHistory(netHistory);
+                    snapshot.ioHistory = copyHistory(ioHistory);
+                    snapshot.powerHistory = copyHistory(powerHistory);
+                    snapshot.storageHistory = copyHistory(storageHistory);
                     List<Float> hist = copyHistory();
+                    ThermalAlert.maybeNotify(appContext, snapshot);
                     for (Listener l : listeners) {
                         l.onSnapshot(snapshot, hist);
                     }
@@ -158,6 +184,14 @@ public final class MonitorEngine {
     }
 
     private List<Float> copyHistory() {
-        return new ArrayList<>(history);
+        return copyHistory(history);
+    }
+
+    private static void trim(ArrayDeque<Float> deque) {
+        while (deque.size() > HISTORY_SIZE) deque.removeFirst();
+    }
+
+    private static List<Float> copyHistory(ArrayDeque<Float> deque) {
+        return new ArrayList<>(deque);
     }
 }

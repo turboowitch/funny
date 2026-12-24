@@ -56,6 +56,21 @@ public class SystemMonitorTest {
         assertNotNull(second.deviceModel);
         assertFalse(second.deviceModel.isEmpty());
         assertTrue(second.storageTotal >= 0L);
+        assertTrue(second.storageUsedPercent >= 0f && second.storageUsedPercent <= 100f);
+        assertNotNull(second.tempSensors);
+        if (second.hasBatteryPower()) {
+            assertTrue(second.batteryPowerW > 0f && second.batteryPowerW < 300f);
+        }
+        if (second.hasNetSpeed()) {
+            assertTrue(second.netRxBps >= 0f);
+            assertTrue(second.netTxBps >= 0f);
+            assertTrue(second.netTotalRx >= 0L);
+            assertTrue(second.netTotalTx >= 0L);
+        }
+        if (second.hasStorageIo()) {
+            assertTrue(second.storageReadBps >= 0f);
+            assertTrue(second.storageWriteBps >= 0f);
+        }
 
         if (!Float.isNaN(second.cpuTempC)) {
             assertTrue(second.cpuTempC >= 5f && second.cpuTempC <= 115f);

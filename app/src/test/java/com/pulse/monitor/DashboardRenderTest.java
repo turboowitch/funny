@@ -61,6 +61,18 @@ public class DashboardRenderTest {
         assertEquals("Adreno 740", ((TextView) activity.findViewById(R.id.tvGpuName)).getText().toString());
         assertEquals("680", ((TextView) activity.findViewById(R.id.tvGpuFreq)).getText().toString());
         assertEquals("34%", ((TextView) activity.findViewById(R.id.tvGpuLoad)).getText().toString());
+        assertEquals("1.25 MB/s", ((TextView) activity.findViewById(R.id.tvNetDown)).getText().toString());
+        assertEquals("480 KB/s", ((TextView) activity.findViewById(R.id.tvNetUp)).getText().toString());
+        assertEquals("2.40 MB/s", ((TextView) activity.findViewById(R.id.tvStorageRead)).getText().toString());
+        assertEquals("860 KB/s", ((TextView) activity.findViewById(R.id.tvStorageWrite)).getText().toString());
+        assertEquals("66% 已用", ((TextView) activity.findViewById(R.id.tvStoragePercent)).getText().toString());
+        assertEquals("充电功率 5.25 W", ((TextView) activity.findViewById(R.id.tvBatteryPower)).getText().toString());
+        android.widget.LinearLayout tempList = activity.findViewById(R.id.tempSensorList);
+        assertEquals(5, tempList.getChildCount());
+        assertEquals("CPU 大核", ((TextView) tempList.getChildAt(0)
+                .findViewById(R.id.tvTempSensorLabel)).getText().toString());
+        assertEquals("46.8°C", ((TextView) tempList.getChildAt(0)
+                .findViewById(R.id.tvTempSensorValue)).getText().toString());
 
         View decor = activity.getWindow().getDecorView();
         decor.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
@@ -70,6 +82,12 @@ public class DashboardRenderTest {
 
         ScrollView scroll = activity.findViewById(R.id.scroll);
         int maxScroll = Math.max(0, scroll.getChildAt(0).getHeight() - scroll.getHeight());
+        scroll.scrollTo(0, maxScroll / 2);
+        decor.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, WIDTH, HEIGHT);
+        save(decor, WIDTH, HEIGHT, "dashboard_mid.png");
+
         scroll.scrollTo(0, maxScroll);
         decor.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
@@ -171,8 +189,40 @@ public class DashboardRenderTest {
         s.resolution = "1200 × 2670";
         s.storageTotal = 256L * 1073741824L;
         s.storageAvail = 86L * 1073741824L;
+        s.storageUsedPercent = 66.4f;
+        s.storageIoAvailable = true;
+        s.storageReadBps = 2.4f * 1048576f;
+        s.storageWriteBps = 860f * 1024f;
+        s.storageHistory = ramp(66.0f, 66.4f, 60);
+        s.netAvailable = true;
+        s.netRxBps = 1.25f * 1048576f;
+        s.netTxBps = 480f * 1024f;
+        s.netTotalRx = 12L * 1073741824L;
+        s.netTotalTx = 3L * 1073741824L;
+        s.netHistory = ramp(120f, 980f, 60);
+        s.batteryPowerW = 5.25f;
+        s.batteryTechnology = "Li-ion";
+        s.batteryChargeCounterUah = 2_900_000;
+        s.batteryCapacityMah = 3815f;
+        s.powerHistory = ramp(4.2f, 5.3f, 60);
+        s.ioHistory = ramp(0.5f, 3.2f, 60);
+        s.tempSensors = new ArrayList<>();
+        s.tempSensors.add(new MonitorSnapshot.TempSensor("CPU 大核", "big_cluster", 46.8f, "cpu"));
+        s.tempSensors.add(new MonitorSnapshot.TempSensor("CPU 小核", "little_cluster", 41.2f, "cpu"));
+        s.tempSensors.add(new MonitorSnapshot.TempSensor("GPU", "gpu0", 39.5f, "gpu"));
+        s.tempSensors.add(new MonitorSnapshot.TempSensor("电池", "battery", 38.6f, "battery"));
+        s.tempSensors.add(new MonitorSnapshot.TempSensor("机身", "skin-therm", 36.1f, "skin"));
         s.uptimeMs = (2L * 86400L + 5L * 3600L + 17L * 60L) * 1000L;
         return s;
+    }
+
+    private static List<Float> ramp(float from, float to, int count) {
+        List<Float> list = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            float t = count <= 1 ? 1f : i / (float) (count - 1);
+            list.add(from + (to - from) * t);
+        }
+        return list;
     }
 
     static List<Float> fakeHistory() {

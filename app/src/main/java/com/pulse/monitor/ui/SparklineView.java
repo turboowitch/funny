@@ -32,6 +32,7 @@ public class SparklineView extends View {
     private float density;
     private boolean shaderDirty = true;
     private int accent = 0xFF35E3B0;
+    private float maxValue = 100f;
 
     public SparklineView(Context context) {
         super(context);
@@ -80,10 +81,21 @@ public class SparklineView extends View {
             int from = Math.max(0, values.size() - MonitorEngine.HISTORY_SIZE);
             for (int i = from; i < values.size(); i++) {
                 Float v = values.get(i);
-                if (v != null) data.add(Formats.clamp(v, 0f, 100f));
+                if (v != null) data.add(Formats.clamp(v, 0f, maxValue));
             }
         }
         invalidate();
+    }
+
+    /** Sets the value that maps to the top of the chart; defaults to 100 for percentages. */
+    public void setMaxValue(float max) {
+        if (!(max > 0f) || Float.isNaN(max)) return;
+        maxValue = max;
+        invalidate();
+    }
+
+    public float getMaxValue() {
+        return maxValue;
     }
 
     public void setAccentColor(int color) {
@@ -138,7 +150,7 @@ public class SparklineView extends View {
         float[] ys = new float[n];
         for (int i = 0; i < n; i++) {
             xs[i] = right - (n - 1 - i) * step;
-            ys[i] = padTop + (1f - data.get(i) / 100f) * chartH;
+            ys[i] = padTop + (1f - data.get(i) / maxValue) * chartH;
         }
 
         linePath.reset();

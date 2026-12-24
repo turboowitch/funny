@@ -25,6 +25,21 @@ public final class MonitorSnapshot {
         }
     }
 
+    public static final class TempSensor {
+        public final String label;
+        public final String type;
+        public final float tempC;
+        /** cpu / gpu / battery / soc / skin / other */
+        public final String kind;
+
+        public TempSensor(String label, String type, float tempC, String kind) {
+            this.label = label;
+            this.type = type;
+            this.tempC = tempC;
+            this.kind = kind;
+        }
+    }
+
     public long timestamp;
 
     // CPU
@@ -45,6 +60,7 @@ public final class MonitorSnapshot {
     public long memAvail;
     public long memUsed;
     public long memCached;
+    public long memFree;
     public float memUsage;
     public long swapTotal;
     public long swapUsed;
@@ -74,6 +90,32 @@ public final class MonitorSnapshot {
     public float batteryVoltageV = Float.NaN;
     public int batteryCurrentUa;
     public String batteryHealth = "未知";
+    public float batteryPowerW = Float.NaN;
+    public String batteryTechnology = "";
+    public int batteryChargeCounterUah = Integer.MIN_VALUE;
+    public float batteryCapacityMah = Float.NaN;
+
+    // Network
+    public boolean netAvailable;
+    public float netRxBps;
+    public float netTxBps;
+    public long netTotalRx;
+    public long netTotalTx;
+
+    // Storage
+    public float storageReadBps;
+    public float storageWriteBps;
+    public boolean storageIoAvailable;
+    public float storageUsedPercent;
+
+    // Thermal sensor list
+    public List<TempSensor> tempSensors = new ArrayList<>();
+
+    // Rolling histories attached by MonitorEngine (60 samples, 1 Hz)
+    public List<Float> netHistory = new ArrayList<>();
+    public List<Float> ioHistory = new ArrayList<>();
+    public List<Float> powerHistory = new ArrayList<>();
+    public List<Float> storageHistory = new ArrayList<>();
 
     // Device
     public String deviceModel = "";
@@ -106,5 +148,17 @@ public final class MonitorSnapshot {
 
     public boolean hasGpuTelemetry() {
         return hasGpuFreq() || hasGpuLoad();
+    }
+
+    public boolean hasBatteryPower() {
+        return !Float.isNaN(batteryPowerW) && batteryPowerW >= 0f;
+    }
+
+    public boolean hasNetSpeed() {
+        return netAvailable;
+    }
+
+    public boolean hasStorageIo() {
+        return storageIoAvailable;
     }
 }

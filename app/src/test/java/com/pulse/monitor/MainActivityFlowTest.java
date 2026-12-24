@@ -87,6 +87,27 @@ public class MainActivityFlowTest {
     }
 
     @Test
+    public void detailButtonOpensDialogAndUsageButtonOpensSettings() {
+        ActivityController<MainActivity> controller =
+                Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+
+        activity.findViewById(R.id.btnCpuDetail).performClick();
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        assertTrue(dialog.isShowing());
+        dialog.dismiss();
+        ShadowLooper.idleMainLooper();
+
+        activity.findViewById(R.id.btnUsageAccess).performClick();
+        Intent started = Shadows.shadowOf(activity).getNextStartedActivity();
+        assertNotNull(started);
+        assertEquals(Settings.ACTION_USAGE_ACCESS_SETTINGS, started.getAction());
+
+        controller.pause().stop().destroy();
+    }
+
+    @Test
     public void overlayButtonRequestsNotificationPermissionFirst() {
         ShadowSettings.setCanDrawOverlays(true);
         ActivityController<MainActivity> controller =

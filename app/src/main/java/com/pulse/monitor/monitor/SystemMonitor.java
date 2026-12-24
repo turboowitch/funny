@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
+import android.net.TrafficStats;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
@@ -18,6 +19,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -44,8 +47,31 @@ public final class SystemMonitor {
     private long prevCpuTotal = -1L;
     private long prevCpuIdle = -1L;
 
-    private final List<String> thermalPaths = new ArrayList<>();
-    private String thermalSource = "";
+    private long prevNetRx = -1L;
+    private long prevNetTx = -1L;
+    private long prevNetAt;
+
+    private long prevDiskRead = -1L;
+    private long prevDiskWrite = -1L;
+    private long prevDiskAt;
+
+    private static final class TempZone {
+        final String path;
+        final String type;
+        final String label;
+        final String kind;
+        final int score;
+
+        TempZone(String path, String type, String label, String kind, int score) {
+            this.path = path;
+            this.type = type;
+            this.label = label;
+            this.kind = kind;
+            this.score = score;
+        }
+    }
+
+    private final List<TempZone> tempZones = new ArrayList<>();
     private long lastThermalScan;
 
     private final String socTitle;
@@ -54,8 +80,8 @@ public final class SystemMonitor {
     private final String deviceModel;
     private final String androidVersion;
     private final String resolution;
-    private final long storageTotal;
-    private final long storageAvail;
+    private long storageTotal;
+    private long storageAvail;
 
     public SystemMonitor(Context context) {
         appContext = context.getApplicationContext();
@@ -118,6 +144,30 @@ public final class SystemMonitor {
             prevCpuTotal = cpuTimes[0];
             prevCpuIdle = cpuTimes[1];
         }
+        initNetworkBaseline();
+        initDiskBaseline();
+    }
+
+    private void initNetworkBaseline() {
+        try {
+            long rx = TrafficStats.getTotalRxBytes();
+            long tx = TrafficStats.getTotalTxBytes();
+            if (rx != TrafficStats.UNSUPPORTED && tx != TrafficStats.UNSUPPORTED) {
+                prevNetRx = rx;
+                prevNetTx = tx;
+                prevNetAt = SystemClock.elapsedRealtime();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void initDiskBaseline() {
+        long[] io = readDiskIoBytes();
+        if (io != null) {
+            prevDiskRead = io[0];
+            prevDiskWrite = io[1];
+            prevDiskAt = SystemClock.elapsedRealtime();
+        }
     }
 
     public int getCoreCount() {
@@ -148,6 +198,8 @@ public final class SystemMonitor {
         readBattery(s);
         readThermal(s);
         readThermalStatus(s);
+        readNetwork(s);
+        readStorage(s);
         return s;
     }
 
@@ -304,6 +356,7 @@ public final class SystemMonitor {
             s.memUsed = Math.max(0L, s.memTotal - s.memAvail);
             s.memUsage = Formats.clamp((float) s.memUsed * 100f / (float) s.memTotal, 0f, 100f);
             s.memCached = Math.max(0L, mem[3]);
+            s.memFree = Math.max(0L, mem[2]);
             s.swapTotal = Math.max(0L, mem[4]);
             s.swapUsed = Math.max(0L, mem[5]);
             s.memSource = "proc";
@@ -505,7 +558,14 @@ public final class SystemMonitor {
         }
         s.batteryHealth = healthLabel(health);
 
+        String technology = "";
+        if (battery != null) {
+            technology = battery.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY);
+        }
+        s.batteryTechnology = technology == null ? "" : technology.trim();
+
         int currentUa = 0;
+        int chargeCounter = Integer.MIN_VALUE;
         if (batteryManager != null) {
             try {
                 currentUa = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
@@ -517,8 +577,37 @@ public final class SystemMonitor {
                 }
             } catch (Exception ignored) {
             }
+            try {
+                chargeCounter = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+            } catch (Exception ignored) {
+            }
         }
         s.batteryCurrentUa = currentUa;
+        s.batteryChargeCounterUah = chargeCounter;
+        s.batteryPowerW = computePowerW(s.batteryVoltageV, currentUa);
+        s.batteryCapacityMah = estimateCapacityMah(chargeCounter, s.batteryLevel);
+    }
+
+    /** Instantaneous battery power in watts from voltage and current; NaN when unknown. */
+    static float computePowerW(float voltageV, int rawCurrent) {
+        if (Float.isNaN(voltageV) || voltageV <= 0f || voltageV > 20f) return Float.NaN;
+        if (rawCurrent == Integer.MIN_VALUE || rawCurrent == 0) return Float.NaN;
+        long raw = Math.abs((long) rawCurrent);
+        // The platform reports microamps, but a few vendors report milliamps instead.
+        float amps = raw < 10_000L ? raw / 1000f : raw / 1_000_000f;
+        if (amps <= 0.001f || amps > 20f) return Float.NaN;
+        float watts = voltageV * amps;
+        if (watts > 300f) return Float.NaN;
+        return watts;
+    }
+
+    static float estimateCapacityMah(int chargeCounterUah, int levelPercent) {
+        if (chargeCounterUah <= 0 || chargeCounterUah == Integer.MAX_VALUE) return Float.NaN;
+        if (levelPercent <= 0 || levelPercent > 100) return Float.NaN;
+        float remainingMah = chargeCounterUah / 1000f;
+        float full = remainingMah * 100f / levelPercent;
+        if (full < 500f || full > 20_000f) return Float.NaN;
+        return full;
     }
 
     private static String healthLabel(int health) {
@@ -546,29 +635,59 @@ public final class SystemMonitor {
 
     private void readThermal(MonitorSnapshot s) {
         long now = SystemClock.elapsedRealtime();
-        if (thermalPaths.isEmpty() || now - lastThermalScan > 30_000L) {
+        if (tempZones.isEmpty() || now - lastThermalScan > 30_000L) {
             scanThermalZones(now);
         }
-        float best = Float.NaN;
-        for (String path : thermalPaths) {
-            float t = readThermalCelsius(new File(path));
-            if (!Float.isNaN(t) && (Float.isNaN(best) || t > best)) best = t;
+        List<MonitorSnapshot.TempSensor> sensors = new ArrayList<>();
+        float bestCpu = Float.NaN;
+        boolean anyReadable = false;
+        for (TempZone zone : tempZones) {
+            float t = readThermalCelsius(new File(zone.path));
+            if (Float.isNaN(t)) continue;
+            anyReadable = true;
+            sensors.add(new MonitorSnapshot.TempSensor(zone.label, zone.type, t, zone.kind));
+            if (zone.score > 0 && (Float.isNaN(bestCpu) || t > bestCpu)) bestCpu = t;
         }
-        if (!Float.isNaN(best)) {
-            s.cpuTempC = best;
+        if (!Float.isNaN(bestCpu)) {
+            s.cpuTempC = bestCpu;
             s.cpuTempAvailable = true;
-            s.cpuTempSource = thermalSource;
-        } else if (!thermalPaths.isEmpty() && now - lastThermalScan > 3_000L) {
+            s.cpuTempSource = "CPU 传感器";
+        } else if (!tempZones.isEmpty() && !anyReadable && now - lastThermalScan > 3_000L) {
             // Cached nodes may have disappeared after a thermal policy change; rescan next round.
             lastThermalScan = 0L;
         }
+
+        if (!Float.isNaN(s.batteryTempC)) {
+            sensors.removeIf(sensor -> "battery".equals(sensor.kind));
+            sensors.add(new MonitorSnapshot.TempSensor("电池", "battery", s.batteryTempC, "battery"));
+        }
+        Collections.sort(sensors, new Comparator<MonitorSnapshot.TempSensor>() {
+            @Override
+            public int compare(MonitorSnapshot.TempSensor a, MonitorSnapshot.TempSensor b) {
+                return Integer.compare(kindPriority(a.kind), kindPriority(b.kind));
+            }
+        });
+        if (sensors.size() > 16) {
+            sensors = new ArrayList<>(sensors.subList(0, 16));
+        }
+        s.tempSensors = sensors;
+    }
+
+    private static int kindPriority(String kind) {
+        if ("cpu".equals(kind)) return 0;
+        if ("soc".equals(kind)) return 1;
+        if ("gpu".equals(kind)) return 2;
+        if ("battery".equals(kind)) return 3;
+        if ("skin".equals(kind)) return 4;
+        if ("charger".equals(kind)) return 5;
+        return 6;
     }
 
     private void scanThermalZones(long now) {
-        List<String> bestPaths = new ArrayList<>();
-        int bestScore = 0;
+        List<TempZone> zones = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         String[] roots = {"/sys/class/thermal", "/sys/devices/virtual/thermal"};
+        int cpuIndex = 0;
         for (String root : roots) {
             File dir = new File(root);
             File[] files = dir.listFiles();
@@ -584,28 +703,55 @@ public final class SystemMonitor {
                 if (!seen.add(canonical)) continue;
                 String type = readFirstLine(new File(f, "type"));
                 if (type == null || type.isEmpty()) continue;
-                int score = thermalScore(type.toLowerCase(Locale.US));
-                if (score <= 0) continue;
                 String tempPath = new File(f, "temp").getAbsolutePath();
                 if (Float.isNaN(readThermalCelsius(new File(tempPath)))) continue;
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestPaths.clear();
-                    bestPaths.add(tempPath);
-                } else if (score == bestScore) {
-                    bestPaths.add(tempPath);
-                }
+                String lower = type.toLowerCase(Locale.US);
+                String kind = classifyThermalKind(lower);
+                int score = thermalScore(lower);
+                String label = friendlyThermalLabel(lower, kind, cpuIndex);
+                if ("cpu".equals(kind)) cpuIndex++;
+                zones.add(new TempZone(tempPath, type, label, kind, score));
             }
-            if (!bestPaths.isEmpty()) break;
+            if (!zones.isEmpty()) break;
         }
-        thermalPaths.clear();
-        thermalPaths.addAll(bestPaths);
-        if (bestPaths.isEmpty()) {
-            thermalSource = "";
-        } else {
-            thermalSource = bestScore >= 2 ? "CPU 传感器" : "机身传感器";
-        }
+        tempZones.clear();
+        tempZones.addAll(zones);
         lastThermalScan = now;
+    }
+
+    /** Classifies a thermal zone type string into a coarse sensor kind. */
+    static String classifyThermalKind(String type) {
+        String t = type == null ? "" : type.toLowerCase(Locale.US);
+        if (t.contains("battery") || t.contains("batt")) return "battery";
+        if (t.contains("gpu") || t.contains("adreno") || t.contains("mali")) return "gpu";
+        if (t.contains("soc")) return "soc";
+        if (t.contains("cpu") || t.contains("pkg_temp") || t.contains("tsens")
+                || t.contains("cluster") || t.contains("core") || t.contains("big")
+                || t.contains("little") || t.contains("prime") || t.contains("gold")
+                || t.contains("silver") || t.contains("mid") || t.contains("acpitz")) return "cpu";
+        if (t.contains("skin") || t.contains("shell") || t.contains("back")
+                || t.contains("board") || t.contains("therm")) return "skin";
+        if (t.contains("charger") || t.contains("usb") || t.contains("pmic")
+                || t.contains("pm8") || t.contains("pm6") || t.contains("pm5")) return "charger";
+        return "other";
+    }
+
+    static String friendlyThermalLabel(String type, String kind, int cpuIndex) {
+        String t = type == null ? "" : type.toLowerCase(Locale.US);
+        if ("gpu".equals(kind)) return "GPU";
+        if ("battery".equals(kind)) return "电池";
+        if ("soc".equals(kind)) return "SoC";
+        if ("skin".equals(kind)) return "机身";
+        if ("charger".equals(kind)) return "充电";
+        if ("cpu".equals(kind)) {
+            if (t.contains("big") || t.contains("gold") || t.contains("prime")) return "CPU 大核";
+            if (t.contains("little") || t.contains("silver")) return "CPU 小核";
+            if (t.contains("pkg")) return "CPU 封装";
+            return cpuIndex <= 0 ? "CPU 传感器" : "CPU 传感器 " + (cpuIndex + 1);
+        }
+        String trimmed = type == null ? "传感器" : type.trim();
+        if (trimmed.length() > 10) trimmed = trimmed.substring(0, 10);
+        return trimmed;
     }
 
     private static int thermalScore(String type) {
@@ -625,7 +771,10 @@ public final class SystemMonitor {
     }
 
     private static float readThermalCelsius(File file) {
-        String raw = readFirstLine(file);
+        return parseThermalCelsius(readFirstLine(file));
+    }
+
+    static float parseThermalCelsius(String raw) {
         if (raw == null || raw.isEmpty()) return Float.NaN;
         try {
             float v = Float.parseFloat(raw.trim());
@@ -645,6 +794,138 @@ public final class SystemMonitor {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Network & storage
+    // ---------------------------------------------------------------------------------------------
+
+    private void readNetwork(MonitorSnapshot s) {
+        long now = SystemClock.elapsedRealtime();
+        long rx;
+        long tx;
+        try {
+            rx = TrafficStats.getTotalRxBytes();
+            tx = TrafficStats.getTotalTxBytes();
+        } catch (Throwable e) {
+            return;
+        }
+        if (rx == TrafficStats.UNSUPPORTED || tx == TrafficStats.UNSUPPORTED) return;
+        s.netAvailable = true;
+        s.netTotalRx = rx;
+        s.netTotalTx = tx;
+        if (prevNetRx >= 0L && now > prevNetAt) {
+            long dt = now - prevNetAt;
+            long drx = Math.max(0L, rx - prevNetRx);
+            long dtx = Math.max(0L, tx - prevNetTx);
+            s.netRxBps = drx * 1000f / dt;
+            s.netTxBps = dtx * 1000f / dt;
+        }
+        prevNetRx = rx;
+        prevNetTx = tx;
+        prevNetAt = now;
+    }
+
+    private void readStorage(MonitorSnapshot s) {
+        try {
+            StatFs statFs = new StatFs(Environment.getDataDirectory().getPath());
+            long total = statFs.getTotalBytes();
+            long avail = statFs.getAvailableBytes();
+            if (total > 0L) {
+                storageTotal = total;
+                storageAvail = avail;
+                s.storageTotal = total;
+                s.storageAvail = avail;
+                s.storageUsedPercent = Formats.clamp(
+                        (float) (total - avail) * 100f / (float) total, 0f, 100f);
+            }
+        } catch (Exception ignored) {
+        }
+
+        long now = SystemClock.elapsedRealtime();
+        long[] io = readDiskIoBytes();
+        if (io == null) {
+            s.storageIoAvailable = false;
+            return;
+        }
+        s.storageIoAvailable = true;
+        if (prevDiskRead >= 0L && now > prevDiskAt) {
+            long dt = now - prevDiskAt;
+            long read = Math.max(0L, io[0] - prevDiskRead);
+            long write = Math.max(0L, io[1] - prevDiskWrite);
+            s.storageReadBps = read * 1000f / dt;
+            s.storageWriteBps = write * 1000f / dt;
+        }
+        prevDiskRead = io[0];
+        prevDiskWrite = io[1];
+        prevDiskAt = now;
+    }
+
+    private static long[] readDiskIoBytes() {
+        String text = readFileText("/proc/diskstats");
+        if (text == null) return null;
+        return parseDiskStats(text);
+    }
+
+    /**
+     * Sums sector counters from /proc/diskstats into {readBytes, writeBytes} for whole disks.
+     * Falls back to device-mapper devices when no physical disk rows are present.
+     */
+    static long[] parseDiskStats(String text) {
+        if (text == null) return null;
+        long primaryRead = 0L;
+        long primaryWrite = 0L;
+        long dmRead = 0L;
+        long dmWrite = 0L;
+        boolean anyPrimary = false;
+        boolean anyDm = false;
+        for (String line : text.split("\n")) {
+            String[] p = line.trim().split("\\s+");
+            if (p.length < 10) continue;
+            String name = p[2];
+            long sectorsRead = parseLong(p[5], -1L);
+            long sectorsWritten = parseLong(p[9], -1L);
+            if (sectorsRead < 0L || sectorsWritten < 0L) continue;
+            if (isWholeDisk(name)) {
+                primaryRead += sectorsRead * 512L;
+                primaryWrite += sectorsWritten * 512L;
+                anyPrimary = true;
+            } else if (name.startsWith("dm-")) {
+                dmRead += sectorsRead * 512L;
+                dmWrite += sectorsWritten * 512L;
+                anyDm = true;
+            }
+        }
+        if (!anyPrimary && !anyDm) return null;
+        if (anyPrimary) return new long[]{primaryRead, primaryWrite};
+        return new long[]{dmRead, dmWrite};
+    }
+
+    static boolean isWholeDisk(String name) {
+        if (name == null || name.isEmpty()) return false;
+        if (name.startsWith("loop") || name.startsWith("zram") || name.startsWith("ram")
+                || name.startsWith("sr") || name.startsWith("fd")) {
+            return false;
+        }
+        return name.matches("mmcblk\\d+")
+                || name.matches("sd[a-z]+")
+                || name.matches("nvme\\d+n\\d+")
+                || name.matches("ufs[a-z0-9]+");
+    }
+
+    private static String readFileText(String path) {
+        StringBuilder sb = new StringBuilder(1024);
+        try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
+            String line;
+            int guard = 0;
+            while ((line = reader.readLine()) != null && guard++ < 400) {
+                sb.append(line).append('\n');
+                if (sb.length() > 32768) break;
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        return sb.toString();
     }
 
     // ---------------------------------------------------------------------------------------------
